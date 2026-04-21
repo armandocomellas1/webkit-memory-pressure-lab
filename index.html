@@ -1,0 +1,1130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <title>WebKit Memory Pressure Lab</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&family=Instrument+Serif:ital@0;1&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #0a0a0a;
+        --surface: #121212;
+        --surface-hi: #1a1a1a;
+        --border: #262626;
+        --border-hi: #404040;
+        --text: #e5e5e5;
+        --text-dim: #737373;
+        --text-faint: #525252;
+        --danger: #ef4444;
+        --danger-bg: #450a0a;
+        --warn: #f59e0b;
+        --ok: #10b981;
+        --info: #60a5fa;
+        --accent: #fb923c;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: "IBM Plex Mono", ui-monospace, monospace;
+        font-size: 13px;
+        line-height: 1.5;
+        min-height: 100vh;
+        overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%;
+      }
+
+      body {
+        background-image:
+          radial-gradient(
+            circle at 0% 0%,
+            rgba(251, 146, 60, 0.04) 0%,
+            transparent 50%
+          ),
+          radial-gradient(
+            circle at 100% 100%,
+            rgba(239, 68, 68, 0.04) 0%,
+            transparent 50%
+          );
+        background-attachment: fixed;
+      }
+
+      /* ─────────── Layout ─────────── */
+      .shell {
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        min-height: 100vh;
+        min-height: 100dvh;
+      }
+
+      header.top {
+        padding: 20px 24px 16px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface);
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        backdrop-filter: blur(8px);
+      }
+
+      .top-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 10px;
+      }
+
+      h1 {
+        font-family: "Instrument Serif", serif;
+        font-weight: 400;
+        font-size: 28px;
+        letter-spacing: -0.01em;
+        line-height: 1;
+      }
+
+      h1 em {
+        color: var(--accent);
+        font-style: italic;
+      }
+
+      .subtitle {
+        color: var(--text-dim);
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+      }
+
+      .survival-badge {
+        font-size: 11px;
+        padding: 4px 10px;
+        border: 1px solid var(--border-hi);
+        border-radius: 3px;
+        background: var(--surface-hi);
+        color: var(--ok);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .survival-badge::before {
+        content: "";
+        display: block;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--ok);
+        box-shadow: 0 0 8px var(--ok);
+        animation: pulse 1.5s ease-in-out infinite;
+      }
+
+      @keyframes pulse {
+        50% {
+          opacity: 0.5;
+        }
+      }
+
+      /* ─────────── Device info grid ─────────── */
+      .device-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 1px;
+        background: var(--border);
+        border: 1px solid var(--border);
+        margin-top: 4px;
+      }
+
+      .info-cell {
+        background: var(--surface);
+        padding: 10px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .info-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--text-faint);
+      }
+
+      .info-value {
+        font-weight: 500;
+        font-size: 14px;
+      }
+
+      .info-value.danger {
+        color: var(--danger);
+      }
+      .info-value.ok {
+        color: var(--ok);
+      }
+      .info-value.warn {
+        color: var(--warn);
+      }
+
+      /* ─────────── Main ─────────── */
+      main {
+        display: grid;
+        grid-template-columns: 320px 1fr;
+        min-height: 0;
+      }
+
+      @media (max-width: 820px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .panel-controls {
+        padding: 20px 24px;
+        border-right: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .panel-main {
+        padding: 20px 24px;
+        min-width: 0;
+      }
+
+      .section-title {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--text-faint);
+        margin-bottom: 12px;
+        padding-bottom: 8px;
+        border-bottom: 1px dashed var(--border);
+      }
+
+      .section-title + .section-title {
+        margin-top: 28px;
+      }
+
+      /* ─────────── Buttons ─────────── */
+      .btn-group {
+        display: grid;
+        gap: 8px;
+        margin-bottom: 16px;
+      }
+
+      .btn-group.two-col {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      button {
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        padding: 10px 12px;
+        border: 1px solid var(--border-hi);
+        background: var(--surface-hi);
+        color: var(--text);
+        cursor: pointer;
+        text-align: left;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        transition:
+          border-color 0.12s,
+          background 0.12s,
+          transform 0.08s;
+        border-radius: 3px;
+      }
+
+      button:hover:not(:disabled) {
+        border-color: var(--accent);
+        background: #1f1f1f;
+      }
+
+      button:active:not(:disabled) {
+        transform: translateY(1px);
+      }
+
+      button:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+
+      button .size {
+        color: var(--text-dim);
+        font-size: 11px;
+      }
+
+      button.danger {
+        border-color: var(--danger);
+        color: var(--danger);
+      }
+
+      button.danger:hover:not(:disabled) {
+        background: var(--danger-bg);
+      }
+
+      button.warn {
+        border-color: var(--warn);
+        color: var(--warn);
+      }
+
+      button.warn:hover:not(:disabled) {
+        background: #422006;
+      }
+
+      button.full {
+        width: 100%;
+        justify-content: center;
+      }
+
+      /* ─────────── Stats ─────────── */
+      .stats {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1px;
+        background: var(--border);
+        border: 1px solid var(--border);
+        margin-bottom: 20px;
+      }
+
+      .stat {
+        background: var(--surface-hi);
+        padding: 14px;
+      }
+
+      .stat-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.1em;
+        color: var(--text-faint);
+        margin-bottom: 4px;
+      }
+
+      .stat-value {
+        font-family: "Instrument Serif", serif;
+        font-size: 34px;
+        font-weight: 400;
+        line-height: 1;
+        letter-spacing: -0.02em;
+      }
+
+      .stat-value .unit {
+        font-size: 14px;
+        color: var(--text-dim);
+        margin-left: 3px;
+        font-family: "IBM Plex Mono", monospace;
+      }
+
+      .stat-value.danger {
+        color: var(--danger);
+      }
+      .stat-value.warn {
+        color: var(--warn);
+      }
+      .stat-value.ok {
+        color: var(--ok);
+      }
+
+      /* ─────────── Gauge ─────────── */
+      .gauge-wrap {
+        margin-bottom: 20px;
+      }
+
+      .gauge {
+        height: 8px;
+        background: var(--surface-hi);
+        border: 1px solid var(--border);
+        position: relative;
+        overflow: hidden;
+      }
+
+      .gauge-fill {
+        height: 100%;
+        background: linear-gradient(
+          90deg,
+          var(--ok) 0%,
+          var(--warn) 60%,
+          var(--danger) 100%
+        );
+        transition: width 0.3s ease;
+        width: 0%;
+      }
+
+      .gauge-labels {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 6px;
+        font-size: 10px;
+        color: var(--text-faint);
+        letter-spacing: 0.05em;
+      }
+
+      .gauge-danger-zone {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: var(--danger);
+        opacity: 0.6;
+      }
+
+      /* ─────────── Blocks grid ─────────── */
+      .blocks-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin-bottom: 10px;
+      }
+
+      .blocks {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: 8px;
+        max-height: 280px;
+        overflow-y: auto;
+        padding-right: 4px;
+      }
+
+      .block {
+        background: var(--surface-hi);
+        border: 1px solid var(--border-hi);
+        border-left: 3px solid var(--accent);
+        padding: 10px 12px;
+        position: relative;
+        animation: blockIn 0.2s ease-out;
+      }
+
+      @keyframes blockIn {
+        from {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .block .block-id {
+        font-size: 10px;
+        color: var(--text-faint);
+        letter-spacing: 0.05em;
+      }
+
+      .block .block-size {
+        font-size: 15px;
+        font-weight: 500;
+        margin-top: 2px;
+      }
+
+      .block .block-age {
+        font-size: 10px;
+        color: var(--text-dim);
+        margin-top: 4px;
+      }
+
+      .block button.free {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        padding: 2px 6px;
+        font-size: 10px;
+        border: 1px solid var(--border-hi);
+        background: transparent;
+        color: var(--text-dim);
+        border-radius: 2px;
+      }
+
+      .block button.free:hover {
+        color: var(--danger);
+        border-color: var(--danger);
+      }
+
+      .blocks-empty {
+        grid-column: 1 / -1;
+        padding: 40px 20px;
+        text-align: center;
+        color: var(--text-faint);
+        font-style: italic;
+        font-family: "Instrument Serif", serif;
+        font-size: 18px;
+      }
+
+      /* ─────────── Log ─────────── */
+      .log {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        max-height: 260px;
+        overflow-y: auto;
+        font-size: 11px;
+      }
+
+      .log-entry {
+        padding: 6px 12px;
+        border-bottom: 1px solid var(--border);
+        display: grid;
+        grid-template-columns: 90px 70px 1fr;
+        gap: 10px;
+        align-items: baseline;
+      }
+
+      .log-entry:last-child {
+        border-bottom: none;
+      }
+
+      .log-time {
+        color: var(--text-faint);
+        font-size: 10px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .log-tag {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        padding: 1px 6px;
+        border: 1px solid var(--border-hi);
+        border-radius: 2px;
+        text-align: center;
+      }
+
+      .log-tag.alloc {
+        color: var(--accent);
+        border-color: var(--accent);
+      }
+      .log-tag.free {
+        color: var(--info);
+        border-color: var(--info);
+      }
+      .log-tag.crash {
+        color: var(--danger);
+        border-color: var(--danger);
+        background: var(--danger-bg);
+      }
+      .log-tag.sys {
+        color: var(--text-dim);
+      }
+
+      /* ─────────── Warning banner ─────────── */
+      .warning {
+        background: linear-gradient(
+          90deg,
+          var(--danger-bg) 0%,
+          transparent 100%
+        );
+        border: 1px solid var(--danger);
+        padding: 14px 18px;
+        margin-bottom: 20px;
+        display: flex;
+        gap: 14px;
+        align-items: flex-start;
+      }
+
+      .warning-icon {
+        font-family: "Instrument Serif", serif;
+        font-style: italic;
+        font-size: 22px;
+        color: var(--danger);
+        line-height: 1;
+      }
+
+      .warning-body strong {
+        color: var(--danger);
+        font-weight: 500;
+        display: block;
+        margin-bottom: 2px;
+        letter-spacing: 0.02em;
+      }
+
+      .warning-body p {
+        color: var(--text-dim);
+        font-size: 11px;
+      }
+
+      /* ─────────── Footer ─────────── */
+      footer {
+        padding: 16px 24px;
+        border-top: 1px solid var(--border);
+        color: var(--text-faint);
+        font-size: 10px;
+        background: var(--surface);
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      footer em {
+        font-family: "Instrument Serif", serif;
+        font-style: italic;
+        color: var(--accent);
+      }
+
+      /* ─────────── Scrollbar ─────────── */
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: var(--bg);
+      }
+      ::-webkit-scrollbar-thumb {
+        background: var(--border-hi);
+        border-radius: 3px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: var(--text-faint);
+      }
+
+      .toggle {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 1px solid var(--border-hi);
+        background: var(--surface-hi);
+        cursor: pointer;
+        font-size: 12px;
+        border-radius: 3px;
+        user-select: none;
+      }
+
+      .toggle.active {
+        border-color: var(--warn);
+        color: var(--warn);
+        background: #422006;
+      }
+
+      .toggle-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--border-hi);
+      }
+
+      .toggle.active .toggle-dot {
+        background: var(--warn);
+        box-shadow: 0 0 8px var(--warn);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header class="top">
+        <div class="top-row">
+          <div>
+            <h1>WebKit <em>Memory Pressure</em> Lab</h1>
+            <div class="subtitle">
+              iOS Safari SIGKILL reproduction tool · standalone
+            </div>
+          </div>
+          <div class="survival-badge">
+            <span>Uptime</span>
+            <span id="uptime" style="font-variant-numeric: tabular-nums"
+              >0s</span
+            >
+          </div>
+        </div>
+
+        <div class="device-grid" id="deviceGrid">
+          <!-- Populated by JS -->
+        </div>
+      </header>
+
+      <main>
+        <aside class="panel-controls">
+          <div class="section-title">Allocate</div>
+          <div class="btn-group">
+            <button data-alloc="50">
+              <span>+ Block</span><span class="size">50 MB</span>
+            </button>
+            <button data-alloc="100">
+              <span>+ Block</span><span class="size">100 MB</span>
+            </button>
+            <button data-alloc="250">
+              <span>+ Block</span><span class="size">250 MB</span>
+            </button>
+            <button data-alloc="500" class="warn">
+              <span>+ Block</span><span class="size">500 MB</span>
+            </button>
+          </div>
+
+          <div class="section-title">Auto-stress</div>
+          <div class="btn-group">
+            <div class="toggle" id="autoToggle">
+              <span class="toggle-dot"></span>
+              <span id="autoLabel">Start gradual · 50 MB / 2s</span>
+            </div>
+          </div>
+
+          <div class="section-title">Release</div>
+          <div class="btn-group two-col">
+            <button id="freeLast">Free last</button>
+            <button id="freeAll" class="danger">Free all</button>
+          </div>
+
+          <div class="section-title">Session</div>
+          <div class="btn-group">
+            <button id="clearLog">Clear log</button>
+            <button id="forceGC">Hint GC</button>
+          </div>
+        </aside>
+
+        <section class="panel-main">
+          <div class="warning">
+            <div class="warning-icon">!</div>
+            <div class="warning-body">
+              <strong>This tool will crash your tab intentionally</strong>
+              <p>
+                Allocations are written byte-by-byte so iOS cannot skip the
+                pages. Event log persists in <code>localStorage</code> so you
+                can inspect the pre-crash sequence after the tab auto-reloads.
+                Open Safari Web Inspector (macOS) to watch the jetsam event.
+              </p>
+            </div>
+          </div>
+
+          <div class="stats">
+            <div class="stat">
+              <div class="stat-label">Allocated (this session)</div>
+              <div class="stat-value" id="totalMb">
+                0<span class="unit">MB</span>
+              </div>
+            </div>
+            <div class="stat">
+              <div class="stat-label">JS Heap (if exposed)</div>
+              <div class="stat-value" id="heapMb">
+                —<span class="unit">MB</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="gauge-wrap">
+            <div class="gauge">
+              <div class="gauge-fill" id="gaugeFill"></div>
+              <div
+                class="gauge-danger-zone"
+                style="left: 40%"
+                title="Evictable kill zone begins here on 4GB iPad"
+              ></div>
+              <div
+                class="gauge-danger-zone"
+                style="left: 50%"
+                title="Typical 4GB evictable ceiling"
+              ></div>
+            </div>
+            <div class="gauge-labels">
+              <span>0</span>
+              <span>500 MB · evictable ceiling</span>
+              <span>1 GB+</span>
+            </div>
+          </div>
+
+          <div class="blocks-header">
+            <div class="section-title" style="margin: 0; border: none">
+              Active blocks
+            </div>
+            <div class="section-title" style="margin: 0; border: none">
+              <span id="blockCount">0</span> blocks
+            </div>
+          </div>
+          <div class="blocks" id="blocks">
+            <div class="blocks-empty">No allocations yet</div>
+          </div>
+
+          <div class="section-title" style="margin-top: 28px">Event log</div>
+          <div class="log" id="log"></div>
+        </section>
+      </main>
+
+      <footer>
+        <div>
+          <em>Memory Pressure Lab</em> · single-file · open in iPad Safari after
+          serving over HTTPS
+        </div>
+        <div>
+          Tip: add <code>?eruda=1</code> to URL &mdash; not included here, bring
+          your own debugger
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      // ──────────────────────────────────────────────────────────────
+      // Memory Pressure Lab
+      // Allocates Uint8Array blocks and fills each page so iOS cannot
+      // zero-map the allocation. Persists an event log to localStorage
+      // so the pre-SIGKILL sequence is recoverable after the auto-reload.
+      // ──────────────────────────────────────────────────────────────
+
+      const MB = 1024 * 1024;
+      const blocks = []; // { id, size, buffer, createdAt }
+      let blockCounter = 0;
+      let autoInterval = null;
+      const sessionStart = Date.now();
+      const LOG_KEY = "mpl_log";
+      const SURVIVED_KEY = "mpl_max_alloc";
+
+      // ── Device info ─────────────────────────────────────────────
+      function pickTone(label, value) {
+        if (label === "crossOriginIsolated") {
+          return value === "true" ? "ok" : "danger";
+        }
+        if (label === "storage.persisted") {
+          return value === "granted" ? "ok" : "warn";
+        }
+        if (label === "deviceMemory") {
+          const n = parseFloat(value);
+          if (!isNaN(n) && n <= 4) return "danger";
+          if (!isNaN(n) && n <= 6) return "warn";
+        }
+        return "";
+      }
+
+      async function renderDeviceInfo() {
+        const persisted = navigator.storage?.persisted
+          ? await navigator.storage.persisted().catch(() => null)
+          : null;
+
+        const dm = navigator.deviceMemory ?? "unknown";
+        const hc = navigator.hardwareConcurrency ?? "unknown";
+        const coi =
+          typeof crossOriginIsolated !== "undefined"
+            ? String(crossOriginIsolated)
+            : "unknown";
+        const persistLabel =
+          persisted === null
+            ? "unsupported"
+            : persisted
+              ? "granted"
+              : "denied";
+
+        const ua = navigator.userAgent;
+        const uaShort = /iPad/.test(ua)
+          ? "iPad Safari"
+          : /iPhone/.test(ua)
+            ? "iPhone Safari"
+            : /Macintosh/.test(ua)
+              ? "macOS Safari"
+              : /Chrome/.test(ua)
+                ? "Chrome"
+                : "Browser";
+
+        const rows = [
+          ["Device", uaShort, ""],
+          ["deviceMemory", `${dm} GB`, pickTone("deviceMemory", dm)],
+          ["hwConcurrency", `${hc} cores`, ""],
+          [
+            "crossOriginIsolated",
+            coi,
+            pickTone("crossOriginIsolated", coi),
+          ],
+          [
+            "storage.persisted",
+            persistLabel,
+            pickTone("storage.persisted", persistLabel),
+          ],
+        ];
+
+        const grid = document.getElementById("deviceGrid");
+        grid.innerHTML = rows
+          .map(
+            ([label, value, tone]) => `
+          <div class="info-cell">
+            <span class="info-label">${label}</span>
+            <span class="info-value ${tone}">${value}</span>
+          </div>`,
+          )
+          .join("");
+
+        log("sys", `device: ${uaShort} · deviceMemory=${dm}GB · coi=${coi} · persisted=${persistLabel}`);
+      }
+
+      // ── Allocation primitive ────────────────────────────────────
+      function allocateBlock(sizeMb) {
+        const sizeBytes = sizeMb * MB;
+        let buffer;
+        try {
+          buffer = new Uint8Array(sizeBytes);
+        } catch (err) {
+          log("crash", `alloc ${sizeMb}MB threw: ${err.message || err}`);
+          return null;
+        }
+        // Touch every 4KB page with a random byte so the OS cannot
+        // zero-share the pages and so iOS actually commits the memory.
+        const PAGE = 4096;
+        for (let i = 0; i < sizeBytes; i += PAGE) {
+          buffer[i] = (i + Date.now()) & 0xff;
+        }
+        const block = {
+          id: ++blockCounter,
+          size: sizeMb,
+          buffer,
+          createdAt: Date.now(),
+        };
+        blocks.push(block);
+        log("alloc", `+${sizeMb}MB · block #${block.id} · total ${totalMb()}MB`);
+        updateSurvivalRecord();
+        render();
+        return block;
+      }
+
+      function freeBlock(id) {
+        const idx = blocks.findIndex((b) => b.id === id);
+        if (idx === -1) return;
+        const [b] = blocks.splice(idx, 1);
+        b.buffer = null;
+        log("free", `−${b.size}MB · block #${b.id} · total ${totalMb()}MB`);
+        render();
+      }
+
+      function freeLast() {
+        if (!blocks.length) return;
+        freeBlock(blocks[blocks.length - 1].id);
+      }
+
+      function freeAll() {
+        const n = blocks.length;
+        const t = totalMb();
+        for (const b of blocks) b.buffer = null;
+        blocks.length = 0;
+        log("free", `freed all · ${n} blocks · ${t}MB reclaimed`);
+        render();
+      }
+
+      function totalMb() {
+        return blocks.reduce((sum, b) => sum + b.size, 0);
+      }
+
+      // ── Auto-stress ─────────────────────────────────────────────
+      function toggleAuto() {
+        const toggle = document.getElementById("autoToggle");
+        const label = document.getElementById("autoLabel");
+        if (autoInterval) {
+          clearInterval(autoInterval);
+          autoInterval = null;
+          toggle.classList.remove("active");
+          label.textContent = "Start gradual · 50 MB / 2s";
+          log("sys", "auto-stress stopped");
+        } else {
+          toggle.classList.add("active");
+          label.textContent = "Stop gradual · running";
+          log("sys", "auto-stress started · +50MB every 2s");
+          autoInterval = setInterval(() => allocateBlock(50), 2000);
+          // Fire one immediately so feedback is instant
+          allocateBlock(50);
+        }
+      }
+
+      // ── Log (persists across crash) ─────────────────────────────
+      function log(tag, message) {
+        const entry = {
+          t: Date.now(),
+          tag,
+          msg: message,
+        };
+        try {
+          const existing = JSON.parse(localStorage.getItem(LOG_KEY) || "[]");
+          existing.push(entry);
+          // Cap at last 200 entries so localStorage quota is never an issue
+          while (existing.length > 200) existing.shift();
+          localStorage.setItem(LOG_KEY, JSON.stringify(existing));
+        } catch {}
+        renderLog();
+      }
+
+      function renderLog() {
+        let entries = [];
+        try {
+          entries = JSON.parse(localStorage.getItem(LOG_KEY) || "[]");
+        } catch {}
+        const el = document.getElementById("log");
+        if (!entries.length) {
+          el.innerHTML =
+            '<div style="padding:20px;color:var(--text-faint);text-align:center;font-style:italic;">Log is empty</div>';
+          return;
+        }
+        // Most recent first
+        el.innerHTML = entries
+          .slice(-80)
+          .reverse()
+          .map((e) => {
+            const d = new Date(e.t);
+            const time = d.toLocaleTimeString("en-GB", { hour12: false }) +
+              "." + String(d.getMilliseconds()).padStart(3, "0");
+            return `<div class="log-entry">
+              <span class="log-time">${time}</span>
+              <span class="log-tag ${e.tag}">${e.tag}</span>
+              <span>${escapeHtml(e.msg)}</span>
+            </div>`;
+          })
+          .join("");
+      }
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) =>
+          ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          })[c],
+        );
+      }
+
+      // ── Survival record (persists max allocation across reloads) ─
+      function updateSurvivalRecord() {
+        try {
+          const current = totalMb();
+          const prev = parseInt(localStorage.getItem(SURVIVED_KEY) || "0", 10);
+          if (current > prev) {
+            localStorage.setItem(SURVIVED_KEY, String(current));
+          }
+        } catch {}
+      }
+
+      function getSurvivalRecord() {
+        try {
+          return parseInt(localStorage.getItem(SURVIVED_KEY) || "0", 10);
+        } catch {
+          return 0;
+        }
+      }
+
+      // ── Render ──────────────────────────────────────────────────
+      function render() {
+        const total = totalMb();
+        document.getElementById("totalMb").innerHTML =
+          `${total}<span class="unit">MB</span>`;
+        document.getElementById("blockCount").textContent = blocks.length;
+
+        // Gauge: 0-1024 MB scale
+        const pct = Math.min((total / 1024) * 100, 100);
+        const fill = document.getElementById("gaugeFill");
+        fill.style.width = pct + "%";
+
+        // Color stats based on risk
+        const totalEl = document.getElementById("totalMb");
+        totalEl.classList.remove("warn", "danger", "ok");
+        if (total >= 500) totalEl.classList.add("danger");
+        else if (total >= 300) totalEl.classList.add("warn");
+        else if (total > 0) totalEl.classList.add("ok");
+
+        // Heap (Chrome/Edge only; Safari doesn't expose it)
+        const heapEl = document.getElementById("heapMb");
+        if (performance.memory) {
+          const mb = Math.round(performance.memory.usedJSHeapSize / MB);
+          heapEl.innerHTML = `${mb}<span class="unit">MB</span>`;
+        }
+
+        // Blocks list
+        const blocksEl = document.getElementById("blocks");
+        if (!blocks.length) {
+          blocksEl.innerHTML = `<div class="blocks-empty">No allocations yet · previous session reached ${getSurvivalRecord()} MB before reload</div>`;
+        } else {
+          blocksEl.innerHTML = blocks
+            .map((b) => {
+              const age = Math.floor((Date.now() - b.createdAt) / 1000);
+              return `<div class="block">
+                <button class="free" data-free="${b.id}">×</button>
+                <div class="block-id">#${String(b.id).padStart(3, "0")}</div>
+                <div class="block-size">${b.size} MB</div>
+                <div class="block-age">${age}s ago</div>
+              </div>`;
+            })
+            .join("");
+        }
+      }
+
+      // ── Uptime counter ──────────────────────────────────────────
+      setInterval(() => {
+        const s = Math.floor((Date.now() - sessionStart) / 1000);
+        const mins = Math.floor(s / 60);
+        const secs = s % 60;
+        document.getElementById("uptime").textContent =
+          mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+      }, 1000);
+
+      // Refresh block ages every 2s
+      setInterval(() => {
+        if (blocks.length) render();
+      }, 2000);
+
+      // ── Events ──────────────────────────────────────────────────
+      document.querySelectorAll("button[data-alloc]").forEach((btn) =>
+        btn.addEventListener("click", () => {
+          const mb = parseInt(btn.dataset.alloc, 10);
+          allocateBlock(mb);
+        }),
+      );
+
+      document.getElementById("blocks").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-free]");
+        if (btn) freeBlock(parseInt(btn.dataset.free, 10));
+      });
+
+      document.getElementById("autoToggle").addEventListener("click", toggleAuto);
+      document.getElementById("freeLast").addEventListener("click", freeLast);
+      document.getElementById("freeAll").addEventListener("click", freeAll);
+      document.getElementById("clearLog").addEventListener("click", () => {
+        localStorage.removeItem(LOG_KEY);
+        localStorage.removeItem(SURVIVED_KEY);
+        renderLog();
+        log("sys", "log and survival record cleared");
+        render();
+      });
+      document.getElementById("forceGC").addEventListener("click", () => {
+        // No real GC hint in browsers, but we can encourage it:
+        // create and discard transient allocations to bump GC pressure metrics.
+        for (let i = 0; i < 100; i++) new Array(10000).fill(0);
+        log("sys", "GC hint attempted (no real API in browsers)");
+      });
+
+      // Visibility log so you can correlate tab-switches with kills
+      document.addEventListener("visibilitychange", () => {
+        log("sys", `visibility: ${document.visibilityState}`);
+      });
+
+      // Request persistent storage for the same reason the app does
+      if (navigator.storage?.persist) {
+        navigator.storage.persist().then((ok) => {
+          log("sys", `navigator.storage.persist() → ${ok}`);
+        });
+      }
+
+      // Detect a prior crash: if we have a log but no blocks and uptime is new,
+      // a reload happened. Tell the user what they survived.
+      window.addEventListener("load", () => {
+        const priorMax = getSurvivalRecord();
+        if (priorMax > 0) {
+          log(
+            "crash",
+            `previous session reached ${priorMax} MB before this reload · likely SIGKILL if unexpected`,
+          );
+        }
+      });
+
+      // ── Initial render ──────────────────────────────────────────
+      renderDeviceInfo();
+      renderLog();
+      render();
+      log("sys", `session started · ${new Date().toISOString()}`);
+    </script>
+  </body>
+</html>
